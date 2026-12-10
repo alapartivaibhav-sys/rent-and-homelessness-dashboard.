@@ -1,0 +1,232 @@
+---
+title: "Rent Prices and Homelessness Across U.S. States"
+author: "Vaibhav Alaparthi, Milo Shimada, Sriram Kumar"
+date: today
+format:
+  dashboard:
+    theme: cosmo
+    embed-resources: true
+    scrolling: true
+    code-fold: true
+    code-summary: "Show R code"
+execute:
+  echo: true
+  message: false
+---
+
+# Overview and Data Context
+
+## Row
+
+### Column {width="70%"}
+
+::: {.card title="Project overview"}
+Housing costs can put pressure on household budgets, especially when affordable rentals are scarce. Harvard's Joint Center for Housing Studies reports that renter cost burdens reached a record high. Comparing state-level rent and homelessness can show where the two measures move together and where other factors may matter. [The State of the Nation’s Housing 2025](https://www.jchs.harvard.edu/state-nations-housing-2025)
+
+**1. How is median monthly gross rent related to homelessness rates across the 50 states and Washington, D.C., in 2024?**\
+**2. How do typical homelessness rates differ across the lower-, middle-, and higher-rent thirds?**\
+**3. Which jurisdictions had the highest homelessness rates in 2024, and how does accounting for population change the picture?**
+
+We join [HUD Point-in-Time counts](https://www.huduser.gov/portal/datasets/ahar/2024-ahar-part-1-pit-estimates-of-homelessness-in-the-us.html) with [Census American Community Survey rent estimates](https://data.census.gov/table/ACSDT1Y2024.B25064?g=010XX00US%240400000) and [Census resident population estimates](https://www.census.gov/newsroom/press-kits/2024/national-state-population-estimates.html). We use population to report the number of people counted as experiencing homelessness per 10,000 residents.
+
+A single-night count can miss people, and statewide rent medians can hide large differences between local housing markets. These comparisons describe jurisdictions and cannot establish what caused an individual household to lose housing. Undercoverage also matters if people use these figures to assess where services are needed.
+:::
+
+### Column {width="30%"}
+
+::: {.card title="2024 at a glance"}
+**51 jurisdictions**\
+50 states and Washington, D.C.
+
+**0.595 Pearson correlation**\
+Median rent and homelessness rate moved together overall.
+
+**80.5 per 10,000**\
+Hawaii had the highest recorded rate.
+:::
+
+## Row
+
+::: {.card title="Data Context"}
+**HUD Point-in-Time counts.** The U.S. Department of Housing and Urban Development coordinates local counts of people experiencing sheltered and unsheltered homelessness on a designated night in January. Our working file contains 102 records, one for each of 51 jurisdictions in both 2023 and 2024. We use the total count for each jurisdiction as the numerator of its homelessness rate. This gives us a common basis for comparison, although people who are hard to locate may be missed and the count cannot measure everyone who experienced homelessness during the year. [HUD source data](https://www.huduser.gov/portal/datasets/ahar/2024-ahar-part-1-pit-estimates-of-homelessness-in-the-us.html)
+
+**Census rent and population.** The U.S. Census Bureau estimates median monthly gross rent through the American Community Survey for renter-occupied units paying cash rent. Gross rent includes rent and applicable utility costs, and our working file pairs each estimate with a Census resident population estimate. The file has 102 records covering the 50 states and D.C. in 2023 and 2024, with 51 used in our analysis. Statewide medians support geographic comparisons but can hide local differences, and rent alone provides limited information about affordability because households have different incomes. [ACS rent table](https://data.census.gov/table/ACSDT1Y2024.B25064?g=010XX00US%240400000) · [Census population estimates](https://www.census.gov/newsroom/press-kits/2024/national-state-population-estimates.html)
+:::
+
+::: {.card title="Preparing the analysis"}
+We standardize the join keys so that rent and homelessness observations match on both place and year. We focus on 2024 to compare jurisdictions in the same period and divide by population to make the homelessness counts comparable across places of different sizes.
+
+```{r}
+library(tidyverse)
+library(plotly)
+
+hud <- read_csv("hud_pit_2023_2024.csv") %>%
+  mutate(state = str_squish(state), year = as.integer(year))
+
+census <- read_csv("census_rent_population_2023_2024.csv") %>%
+  mutate(state = str_squish(state), year = as.integer(year))
+
+joined <- inner_join(hud, census, by = c("state", "year"))
+
+states_2024 <- joined %>%
+  filter(year == 2024) %>%
+  mutate(homeless_rate_10k = total_homeless / population * 10000)
+
+stopifnot(
+  nrow(joined) == 102,
+  nrow(states_2024) == 51,
+  n_distinct(states_2024$state) == 51
+)
+```
+:::
+
+# 1. Rent and Homelessness
+
+## Row
+
+::: {.card title="How does the rate vary with rent?"}
+Each point represents one jurisdiction. The scatterplot shows the overall direction of the relationship and the spread among places with similar rents. Hover over a point for its name, monthly rent, and homelessness rate. Virginia and Vermont illustrate why looking at individual points matters. Virginia had relatively high rent and a lower rate, while Vermont had a higher rate despite more moderate rent.
+:::
+
+```{r}
+#| title: "Median gross rent and homelessness rate in 2024"
+
+plot_ly(
+  states_2024,
+  x = ~median_gross_rent,
+  y = ~homeless_rate_10k,
+  text = ~state,
+  type = "scatter",
+  mode = "markers",
+  marker = list(color = "#206B78", size = 9),
+  hovertemplate = "%{text}<br>Rent: $%{x:,.0f}<br>Rate: %{y:.1f} per 10,000<extra></extra>"
+) %>%
+  plotly::layout(
+    xaxis = list(title = "Median monthly gross rent", tickprefix = "$"),
+    yaxis = list(title = "People counted per 10,000 residents")
+  )
+```
+
+## Row
+
+::: {.card title="Measuring the relationship"}
+Pearson correlation summarizes the direction and strength of a linear relationship on a scale from −1 to +1. The value of about **+0.595** quantifies the positive pattern in the scatterplot while leaving room for substantial differences between jurisdictions.
+
+```{r}
+states_2024 %>%
+  summarize(`Pearson correlation` = round(cor(median_gross_rent, homeless_rate_10k), 3)) %>%
+  knitr::kable()
+```
+:::
+
+# 2. Comparing Rent Groups
+
+## Row
+
+::: {.card title="How do homelessness rates compare across rent thirds?"}
+We rank jurisdictions by median rent and use `ntile()` with `case_when()` to turn those ranks into three labeled groups of 17. That lets us compare typical rates across equally sized groups. We could sort the jurisdictions and manually split the rows into three groups, but doing the assignment in code makes the grouping easy to reproduce. The labels describe relative rent within this dataset.
+
+The median rates were **9.9**, **12.9**, and **30.9 per 10,000**, respectively. The median reduces the influence of unusually high rates. Hover over the bars to compare each group’s median with its mean.
+:::
+
+```{r}
+#| title: "Median homelessness rate by rent group"
+
+rent_summary <- states_2024 %>%
+  mutate(
+    rent_third = ntile(median_gross_rent, 3),
+    rent_group = case_when(
+      rent_third == 1 ~ "Lower-rent third",
+      rent_third == 2 ~ "Middle-rent third",
+      rent_third == 3 ~ "Higher-rent third"
+    )
+  ) %>%
+  group_by(rent_third, rent_group) %>%
+  summarize(
+    median_rate = median(homeless_rate_10k),
+    mean_rate = mean(homeless_rate_10k),
+    .groups = "drop"
+  ) %>%
+  arrange(rent_third)
+
+plot_ly(
+  rent_summary,
+  x = ~rent_group,
+  y = ~median_rate,
+  text = ~sprintf("Mean rate: %.1f per 10,000", mean_rate),
+  type = "bar",
+  marker = list(color = "#357A63"),
+  hovertemplate = "%{x}<br>Median: %{y:.1f} per 10,000<br>%{text}<extra></extra>"
+) %>%
+  plotly::layout(
+    xaxis = list(title = "Rent group", categoryorder = "array",
+                 categoryarray = rent_summary$rent_group),
+    yaxis = list(title = "Median people counted per 10,000 residents")
+  )
+```
+
+# 3. Highest Rates
+
+## Row
+
+::: {.card title="Where were homelessness rates highest?"}
+We sort by homelessness per 10,000 residents and show the ten highest rates so readers can compare places of very different sizes. Hover over a bar to see the raw count alongside the rate. Hawaii, D.C., and New York had rates near **80 per 10,000**. California had the largest raw count, **187,084**, but ranked sixth by rate at about **47.4 per 10,000**.
+:::
+
+```{r}
+#| title: "Ten highest homelessness rates in 2024"
+
+top_rates <- states_2024 %>%
+  arrange(desc(homeless_rate_10k)) %>%
+  slice(1:10)
+
+plot_ly(
+  top_rates,
+  x = ~homeless_rate_10k,
+  y = ~state,
+  text = ~format(total_homeless, big.mark = ",", trim = TRUE),
+  type = "bar",
+  orientation = "h",
+  marker = list(color = "#8C573E"),
+  hovertemplate = "%{y}<br>Rate: %{x:.1f} per 10,000<br>Count: %{text}<extra></extra>"
+) %>%
+  plotly::layout(
+    xaxis = list(title = "People counted per 10,000 residents"),
+    yaxis = list(title = "Jurisdiction", categoryorder = "array",
+                 categoryarray = rev(top_rates$state), automargin = TRUE)
+  )
+```
+
+## Row
+
+::: {.card title="Coding Notes"}
+`plot_ly()` creates interactive scatterplots and bar charts. `plotly::layout()` sets axis labels and category order, and the `hovertemplate` syntax displays details such as the raw count without crowding the chart. A static chart can show the same overall pattern, but it cannot reveal details on hover. The implementation follows the [Plotly R examples](https://plotly.com/r/bar-charts/).
+
+Quarto’s `dashboard` format uses headings for tabs and rows, and `.card` blocks keep each explanation beside its analysis. Column widths give the overview more room than the summary. `embed-resources` packages the charts into a single HTML, and `echo` with `code-fold` lets readers open the R code. The structure follows the [Quarto dashboard layout guide](https://quarto.org/docs/dashboards/layout.html) and [format reference](https://quarto.org/docs/reference/formats/dashboard.html).
+:::
+
+# Conclusion
+
+## Row
+
+::: {.card title="What we found"}
+Across the 51 jurisdictions, higher median gross rent generally went with higher homelessness rates. The Pearson correlation was approximately 0.595. The median rate in the higher-rent third was 30.9 per 10,000, compared with 9.9 in the lower-rent third. Virginia and Vermont show how individual places can differ from the overall pattern.
+
+Population adjustment changed which jurisdictions stood out. California had the largest raw count, but Hawaii, D.C., and New York had the highest rates. Raw counts describe how many people were counted, while rates show the size of those counts relative to the population.
+:::
+
+::: {.card title="Limitations and next steps"}
+The one-night counts likely underestimate how many distinct people experienced homelessness over the full year. Differences in how thoroughly local counts reach people could also shift the comparisons in either direction. A follow-up could compare metro areas over several years and add measures of renter income, housing supply, and rental assistance to see how those factors relate to the patterns.
+:::
+
+# Group Information
+
+## Row
+
+::: {.card title="Project team"}
+Vaibhav Alaparthi, Milo Shimada, and Sriram Kumar are University of Washington students in INFO 201. Our project examines how rent levels and population-adjusted homelessness counts vary across the United States.
+:::
+
+::: {.card title="Team contributions"}
+Vaibhav focused on finding, preparing, and joining the datasets. Milo focused on background research and visualization. Sriram focused on interpreting results and organizing the written report. The group worked together on interpreting and reviewing the results.
+:::
